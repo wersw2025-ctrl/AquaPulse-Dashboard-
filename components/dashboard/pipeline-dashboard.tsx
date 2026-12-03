@@ -15,7 +15,10 @@ import { EventLog } from './event-log'
 const LOCAL_ESP32_URL = '/api/esp32'
 const FAST_POLL_INTERVAL_MS = 1000
 const MAX_EVENTS = 50
-const LEAK_THRESHOLD = 5
+const LEAK_THRESHOLD = 5.0
+const ZONE_NAMES_STORAGE_KEY = 'aquapulse-custom-zone-names-v1'
+
+type StoredZoneMeta = Record<string, { label: string; name: string }>
 
 type APIResponsePacket = {
   vibration?: number
@@ -41,18 +44,69 @@ function createEvent(event: Omit<PipelineEvent, 'id' | 'timestamp'>): PipelineEv
 
 export function PipelineDashboard() {
   const [zones, setZones] = useState<Zone[]>(initialZones)
+  const [customLabels, setCustomLabels] = useState<Record<string, string>>({})
   const [events, setEvents] = useState<PipelineEvent[]>(initialEvents)
   const previousStatus = useRef<Record<string, ZoneStatus>>(
     Object.fromEntries(initialZones.map((z) => [z.id, z.status])),
   )
   const lastErrorMessage = useRef<string | null>(null)
   const zonesRef = useRef<Zone[]>(initialZones)
+  const customLabelsRef = useRef<Record<string, string>>({})
 
   const lastRowIdRef = useRef<number | null>(null)
   const lastChangeTimeRef = useRef<number>(Date.now())
   const isOfflineRef = useRef<boolean>(false)
 
-  // 📣 Safely send mobile & desktop notifications via Service Worker (required on Android Chrome)
+  // 💾 Load saved custom zone/device names from browser storage on mount
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(ZONE_NAMES_STORAGE_KEY)
+      if (!raw) return
+      const saved = JSON.parse(raw) as StoredZoneMeta
+
+      const nextLabels: Record<string, string> = {}
+      const updatedZones = zonesRef.current.map((zone) => {
+        const entry = saved[zone.id]
+        if (entry?.label) nextLabels[zone.id] = entry.label
+        return entry?.name ? { ...zone, name: entry.name } : zone
+      })
+
+      customLabelsRef.current = nextLabels
+      setCustomLabels(nextLabels)
+      zonesRef.current = updatedZones
+      setZones(updatedZones)
+    } catch {
+      // Ignore malformed storage
+    }
+  }, [])
+
+  // ✏️ Save renamed zone label & device name immediately
+  const handleRenameZone = (zoneId: string, newLabel: string, newName: string) => {
+    const nextLabels = { ...customLabelsRef.current, [zoneId]: newLabel }
+    customLabelsRef.current = nextLabels
+    setCustomLabels(nextLabels)
+
+    const nextZones = zonesRef.current.map((zone) =>
+      zone.id === zoneId ? { ...zone, name: newName } : zone,
+    )
+    zonesRef.current = nextZones
+    setZones(nextZones)
+
+    try {
+      const payload: StoredZoneMeta = {}
+      nextZones.forEach((z) => {
+        payload[z.id] = {
+          label: nextLabels[z.id] || `Zone ${String(z.index).padStart(2, '0')}`,
+          name: z.name,
+        }
+      })
+      window.localStorage.setItem(ZONE_NAMES_STORAGE_KEY, JSON.stringify(payload))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  // 📣 Safely send mobile & desktop notifications via Service Worker
   const sendDesktopNotification = (title: string, body: string) => {
     if ('Notification' in window && Notification.permission === 'granted') {
       if ('serviceWorker' in navigator) {
@@ -116,14 +170,22 @@ export function PipelineDashboard() {
 
         const transitions: PipelineEvent[] = []
         const wasOffline = isOfflineRef.current
+        const zone1 = zonesRef.current.find((z) => z.index === 1)
+        const zone1Label = (zone1 && customLabelsRef.current[zone1.id]) || 'Zone 1'
+        const zone1Name = zone1?.name || 'Inlet'
 
         isOfflineRef.current = false
         if (lastErrorMessage.current || wasOffline) {
           lastErrorMessage.current = null
-          transitions.push(createEvent({ level: 'info', message: 'Connection to ESP32 restored' }))
+          transitions.push(
+            createEvent({
+              level: 'info',
+              message: `Connection to ${zone1Label} (${zone1Name}) restored`,
+            }),
+          )
           sendDesktopNotification(
-            '📡 ESP32 Connected',
-            'Connection to Zone 1 monitoring sensor has been successfully established.',
+            `📡 ${zone1Label} Connected`,
+            `Connection to ${zone1Name} monitoring sensor has been established.`,
           )
         }
 
@@ -133,6 +195,7 @@ export function PipelineDashboard() {
             const vibrationValue = data.vibration ?? 0
             const batteryValue = data.battery ?? 0
             const status: ZoneStatus = vibrationValue > LEAK_THRESHOLD ? 'leak' : 'safe'
+            const activeLabel = customLabelsRef.current[zone.id] || `Zone ${zone.index}`
 
             const prev = previousStatus.current[zone.id]
             if (prev !== status || wasOffline) {
@@ -143,26 +206,25 @@ export function PipelineDashboard() {
                     status === 'leak'
                       ? {
                           level: 'alert',
-                          zone: `Zone ${zone.index}`,
+                          zone: activeLabel,
                           message: `🚨 LEAK DETECTED — ${zone.name} vibrating at ${vibrationValue} Hz`,
                         }
                       : {
                           level: 'info',
-                          zone: `Zone ${zone.index}`,
+                          zone: activeLabel,
                           message: `✅ Status cleared — ${zone.name} reporting SAFE baseline`,
                         },
                   ),
                 )
 
-                // 🚨 Trigger notifications cleanly upon live pipeline transitions
                 if (status === 'leak') {
                   sendDesktopNotification(
-                    '🚨 LEAK SUSPECTED — Zone 1',
+                    `🚨 LEAK SUSPECTED — ${activeLabel}`,
                     `Warning: Vibration anomaly detected on ${zone.name} (${vibrationValue} Hz).`,
                   )
                 } else {
                   sendDesktopNotification(
-                    '✅ Zone 1 Clear',
+                    `✅ ${activeLabel} Clear`,
                     `${zone.name} pipeline metrics returned to safe baseline values.`,
                   )
                 }
@@ -189,14 +251,17 @@ export function PipelineDashboard() {
         if (cancelled) return
 
         const wasOnline = !isOfflineRef.current
+        const zone1 = zonesRef.current.find((z) => z.index === 1)
+        const zone1Label = (zone1 && customLabelsRef.current[zone1.id]) || 'Zone 1'
+        const zone1Name = zone1?.name || 'Inlet'
+
         isOfflineRef.current = true
         reportError(`Offline: ${error.message || 'Check ESP32'}`)
 
-        // 🚨 Trigger notification the exact second the sensor stream cuts out
         if (wasOnline) {
           sendDesktopNotification(
-            '⚠️ NODE OFFLINE — Zone 1',
-            'Telemetry stream frozen. Zone 1 pipeline sensor is unreachable.',
+            `⚠️ NODE OFFLINE — ${zone1Label}`,
+            `Telemetry stream frozen. ${zone1Name} pipeline sensor is unreachable.`,
           )
         }
 
@@ -228,7 +293,7 @@ export function PipelineDashboard() {
 
   const alertCount = zones.filter((z) => z.status === 'leak').length
 
-  return (
+    return (
     <main className="relative mx-auto flex min-h-dvh w-full max-w-7xl flex-col gap-5 px-4 py-5 sm:px-6 sm:py-8 lg:gap-6 lg:px-8">
       <div aria-hidden="true" className="pointer-events-none fixed inset-0 -z-10 overflow-hidden">
         <div className="absolute -top-40 left-1/2 h-96 w-[48rem] -translate-x-1/2 rounded-full bg-primary/[0.07] blur-3xl" />
@@ -244,7 +309,12 @@ export function PipelineDashboard() {
 
       <section aria-label="Pipeline monitoring zones" className="grid grid-cols-1 gap-4 md:grid-cols-3 lg:gap-5">
         {zones.map((zone) => (
-          <ZoneCard key={zone.id} zone={zone} />
+          <ZoneCard
+            key={zone.id}
+            zone={zone}
+            customLabel={customLabels[zone.id]}
+            onRename={handleRenameZone}
+          />
         ))}
       </section>
 
