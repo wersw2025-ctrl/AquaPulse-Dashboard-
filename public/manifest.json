@@ -1,0 +1,21 @@
+{
+  "name": "AquaPulse",
+  "short_name": "AquaPulse",
+  "description": "Real-time pipeline leak & pressure monitoring",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#0ea5e9",
+  "icons": [
+    {
+      "src": "/apple-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

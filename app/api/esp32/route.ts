@@ -1,38 +1,62 @@
 import { NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
+import webpush from 'web-push'
 
 // ✅ CONFIGURATION DEFINITIONS
-const SUPABASE_URL = 'https://jejXifxvgLlognjpynqc.supabase.co'
+const SUPABASE_URL = 'https://jejxifxvgllognjpynqc.supabase.co'
 const SUPABASE_ANON_KEY = 'sb_publishable_U7pUJSL9uLKsCHgqcDi_3Q_ffDSTrOT'
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY)
 
-const PUSHOVER_USER_KEY = 'u9x7yhbpjv64cxo4d6douac9kvuebk'
-const PUSHOVER_API_TOKEN = 'azua6kre9hb6u8rw4x6a7ktyggid34'
+// ✅ NATIVE WEB PUSH (VAPID) SETUP
+if (process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY) {
+  webpush.setVapidDetails(
+    'mailto:alerts@aquapulse.app',
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
+    process.env.VAPID_PRIVATE_KEY
+  )
+}
 
 export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
-const OFFLINE_THRESHOLD_SECONDS = 30 
+const OFFLINE_THRESHOLD_SECONDS = 30
+const LEAK_THRESHOLD = 1.5
 
-async function sendMobilePushNotification(title: string, message: string, sound: string = 'siren') {
-  if (PUSHOVER_USER_KEY === 'YOUR_PUSHOVER_USER_KEY') return
-
+async function sendMobilePushNotification(title: string, message: string) {
   try {
-    const params = new URLSearchParams()
-    params.append('token', PUSHOVER_API_TOKEN)
-    params.append('user', PUSHOVER_USER_KEY)
-    params.append('title', title)
-    params.append('message', message)
-    params.append('sound', sound)
-    params.append('priority', '1')
-    params.append('url', 'https://aqua-pulse-dashboard.vercel.app/')
+    const { data: subs, error } = await supabase
+      .from('push_subscriptions')
+      .select('endpoint, p256dh, auth')
 
-    await fetch('https://api.pushover.net/1/messages.json', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: params.toString()
+    if (error || !subs || subs.length === 0) return
+
+    const payload = JSON.stringify({
+      title,
+      body: message,
+      url: 'https://aqua-pulse-dashboard.vercel.app/',
     })
+
+    await Promise.allSettled(
+      subs.map(async (sub) => {
+        try {
+          await webpush.sendNotification(
+            {
+              endpoint: sub.endpoint,
+              keys: { p256dh: sub.p256dh, auth: sub.auth },
+            },
+            payload
+          )
+        } catch (err: any) {
+          if (err?.statusCode === 404 || err?.statusCode === 410) {
+            await supabase
+              .from('push_subscriptions')
+              .delete()
+              .eq('endpoint', sub.endpoint)
+          }
+        }
+      })
+    )
   } catch (err) {
     console.error('Notification dispatch crash:', err)
   }
@@ -41,50 +65,54 @@ async function sendMobilePushNotification(title: string, message: string, sound:
 // 📡 CLOUD WEBHOOK HANDLER: Fires automatically when a new row arrives
 export async function POST(request: Request) {
   try {
-    // 🔍 Extract incoming row data straight from the Supabase webhook packet
     const body = await request.json()
     const latestRecord = body.record
-    
+
     if (!latestRecord) {
       return new NextResponse('No webhook record context found', { status: 200 })
     }
 
     const currentVibration = latestRecord.vibration ?? 0
-    const isCurrentLeak = currentVibration > 5.0
-    const currentLogTime = latestRecord.created_at ? new Date(latestRecord.created_at).getTime() : Date.now()
+    const isCurrentLeak = currentVibration > LEAK_THRESHOLD
 
     // Fetch persistent database tracker states
     const { data: stateTrackers } = await supabase.from('alert_state').select('*')
-    const leakState = stateTrackers?.find(s => s.id === 'leak')
-    const powerState = stateTrackers?.find(s => s.id === 'power')
+    const leakState = stateTrackers?.find((s) => s.id === 'leak')
+    const powerState = stateTrackers?.find((s) => s.id === 'power')
 
     // 🚨 1. LEAK ALERT (Turning from safe to leaking)
     if (isCurrentLeak && leakState?.status_value !== 'leaking') {
       await sendMobilePushNotification(
         '🚨 CRITICAL LEAK SUSPECTED',
-        `Zone 1 Pipe Anomaly! Vibration levels spiking at ${currentVibration} Hz.`,
-        'siren'
+        `Zone 1 Pipe Anomaly! Vibration levels spiking at ${currentVibration} Hz.`
       )
-      await supabase.from('alert_state').update({ status_value: 'leaking', last_notified_id: latestRecord.id }).eq('id', 'leak')
-    } 
+      await supabase
+        .from('alert_state')
+        .update({ status_value: 'leaking', last_notified_id: latestRecord.id })
+        .eq('id', 'leak')
+    }
     // ✅ 2. LEAK SAFE STATUS CLEAR
     else if (!isCurrentLeak && leakState?.status_value === 'leaking') {
       await sendMobilePushNotification(
         '✅ ZONE 1 SAFE STATUS CLEAR',
-        `Pipeline monitor metrics stabilized safely at ${currentVibration} Hz.`,
-        'bugle'
+        `Pipeline monitor metrics stabilized safely at ${currentVibration} Hz.`
       )
-      await supabase.from('alert_state').update({ status_value: 'safe', last_notified_id: latestRecord.id }).eq('id', 'leak')
+      await supabase
+        .from('alert_state')
+        .update({ status_value: 'safe', last_notified_id: latestRecord.id })
+        .eq('id', 'leak')
     }
 
     // 🟢 3. POWERED ON ALERT
     if (powerState?.status_value === 'offline') {
       await sendMobilePushNotification(
         '🔌 SYSTEM POWERED ON',
-        '🟢 Zone 1 Telemetry Online: Connection established and system power verified.',
-        'mechanical'
+        '🟢 Zone 1 Telemetry Online: Connection established and system power verified.'
       )
-      await supabase.from('alert_state').update({ status_value: 'online', last_notified_id: latestRecord.id }).eq('id', 'power')
+      await supabase
+        .from('alert_state')
+        .update({ status_value: 'online', last_notified_id: latestRecord.id })
+        .eq('id', 'power')
     }
 
     return new NextResponse(JSON.stringify({ success: true }), { status: 200 })
@@ -107,22 +135,33 @@ export async function GET() {
     }
 
     const latestRecord = records[0]
-    const currentLogTime = latestRecord.created_at ? new Date(latestRecord.created_at).getTime() : Date.now()
+    const currentLogTime = latestRecord.created_at
+      ? new Date(latestRecord.created_at).getTime()
+      : Date.now()
     const timeSinceLastUpdateSeconds = (Date.now() - currentLogTime) / 1000
     const isOffline = timeSinceLastUpdateSeconds > OFFLINE_THRESHOLD_SECONDS
 
     // Read power state tracker from the database
-    const { data: powerState } = await supabase.from('alert_state').select('status_value, last_notified_id').eq('id', 'power').single()
+    const { data: powerState } = await supabase
+      .from('alert_state')
+      .select('status_value, last_notified_id')
+      .eq('id', 'power')
+      .single()
 
     if (isOffline) {
       // 🔴 4. POWERED OFF ALERTS (Triggers once when silence window crosses)
-      if (powerState?.status_value !== 'offline' && powerState?.last_notified_id !== latestRecord.id) {
+      if (
+        powerState?.status_value !== 'offline' &&
+        powerState?.last_notified_id !== latestRecord.id
+      ) {
         await sendMobilePushNotification(
           '🔌 SYSTEM POWERED OFF',
-          '🔴 Warning: Zone 1 Telemetry Offline. Sensor transmission dropped.',
-          'falling'
+          '🔴 Warning: Zone 1 Telemetry Offline. Sensor transmission dropped.'
         )
-        await supabase.from('alert_state').update({ status_value: 'offline', last_notified_id: latestRecord.id }).eq('id', 'power')
+        await supabase
+          .from('alert_state')
+          .update({ status_value: 'offline', last_notified_id: latestRecord.id })
+          .eq('id', 'power')
       }
     }
 
@@ -131,8 +170,8 @@ export async function GET() {
         vibration: latestRecord.vibration,
         battery: latestRecord.battery,
         rowId: latestRecord.id,
-        alertFired: (latestRecord.vibration ?? 0) > 5.0,
-        status: isOffline ? 'offline' : 'online'
+        alertFired: (latestRecord.vibration ?? 0) > LEAK_THRESHOLD,
+        status: isOffline ? 'offline' : 'online',
       }),
       {
         status: 200,

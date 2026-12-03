@@ -12,6 +12,7 @@ export const metadata: Metadata = {
   description:
     'Real-time smart water pipeline monitoring: zone status, vibration levels, sensor battery voltage and live event log.',
   generator: 'v0.app',
+  manifest: '/manifest.json',
   icons: {
     icon: [
       {

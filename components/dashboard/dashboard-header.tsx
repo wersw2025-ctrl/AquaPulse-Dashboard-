@@ -1,4 +1,5 @@
 import { TriangleAlert, Waves } from 'lucide-react'
+import { PushToggle } from '@/components/push-toggle'
 import { ThemeToggle } from './theme-toggle'
 
 export function DashboardHeader({ alertCount }: { alertCount: number }) {
@@ -42,6 +43,7 @@ export function DashboardHeader({ alertCount }: { alertCount: number }) {
           SYSTEM ONLINE
         </span>
         <span aria-hidden="true" className="mx-1 hidden h-5 w-px bg-surface-border sm:block" />
+        <PushToggle />
         <ThemeToggle />
       </div>
     </header>
