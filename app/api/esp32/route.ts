@@ -21,7 +21,7 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 const OFFLINE_THRESHOLD_SECONDS = 30
-const LEAK_THRESHOLD = 1.5
+const LEAK_THRESHOLD = 5
 
 async function sendMobilePushNotification(title: string, message: string) {
   try {

@@ -15,6 +15,7 @@ import { EventLog } from './event-log'
 const LOCAL_ESP32_URL = '/api/esp32'
 const FAST_POLL_INTERVAL_MS = 1000
 const MAX_EVENTS = 50
+const LEAK_THRESHOLD = 5
 
 type APIResponsePacket = {
   vibration?: number
@@ -46,26 +47,25 @@ export function PipelineDashboard() {
   )
   const lastErrorMessage = useRef<string | null>(null)
   const zonesRef = useRef<Zone[]>(initialZones)
- 
+
   const lastRowIdRef = useRef<number | null>(null)
   const lastChangeTimeRef = useRef<number>(Date.now())
   const isOfflineRef = useRef<boolean>(false)
 
-  // 🔔 Request Browser Notification Permission safely on component load
-  useEffect(() => {
-    if ('Notification' in window) {
-      if (Notification.permission === 'default') {
-        Notification.requestPermission()
-      }
-    }
-  }, [])
-
-  // 📣 Helper function to safely send desktop banner popups
+  // 📣 Safely send mobile & desktop notifications via Service Worker (required on Android Chrome)
   const sendDesktopNotification = (title: string, body: string) => {
     if ('Notification' in window && Notification.permission === 'granted') {
-      new Notification(title, {
-        body: body,
-      })
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.ready
+          .then((reg) => {
+            reg.showNotification(title, {
+              body,
+              icon: '/apple-icon.png',
+              badge: '/apple-icon.png',
+            })
+          })
+          .catch(() => {})
+      }
     }
   }
 
@@ -87,12 +87,12 @@ export function PipelineDashboard() {
     const pollLocalESP32 = async () => {
       if (inFlight) return
       inFlight = true
-     
+
       try {
         const res = await fetch(`${LOCAL_ESP32_URL}?t=${Date.now()}`, {
           method: 'GET',
-          headers: { 'Accept': 'application/json' },
-          cache: 'no-store'
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
         })
 
         const data = (await res.json()) as APIResponsePacket
@@ -116,12 +116,15 @@ export function PipelineDashboard() {
 
         const transitions: PipelineEvent[] = []
         const wasOffline = isOfflineRef.current
-       
+
         isOfflineRef.current = false
         if (lastErrorMessage.current || wasOffline) {
           lastErrorMessage.current = null
           transitions.push(createEvent({ level: 'info', message: 'Connection to ESP32 restored' }))
-          sendDesktopNotification('📡 ESP32 Connected', 'Connection to Zone 1 monitoring sensor has been successfully established.')
+          sendDesktopNotification(
+            '📡 ESP32 Connected',
+            'Connection to Zone 1 monitoring sensor has been successfully established.',
+          )
         }
 
         const nextZones = zonesRef.current.map((zone) => {
@@ -129,7 +132,7 @@ export function PipelineDashboard() {
           if (zone.index === 1) {
             const vibrationValue = data.vibration ?? 0
             const batteryValue = data.battery ?? 0
-            const status: ZoneStatus = vibrationValue > 5.0 ? 'leak' : 'safe'
+            const status: ZoneStatus = vibrationValue > LEAK_THRESHOLD ? 'leak' : 'safe'
 
             const prev = previousStatus.current[zone.id]
             if (prev !== status || wasOffline) {
@@ -138,21 +141,29 @@ export function PipelineDashboard() {
                 transitions.push(
                   createEvent(
                     status === 'leak'
-                      ? { level: 'alert', zone: `Zone ${zone.index}`, message: `🚨 LEAK DETECTED — ${zone.name} vibrating at ${vibrationValue} Hz` }
-                      : { level: 'info', zone: `Zone ${zone.index}`, message: `✅ Status cleared — ${zone.name} reporting SAFE baseline` }
-                  )
+                      ? {
+                          level: 'alert',
+                          zone: `Zone ${zone.index}`,
+                          message: `🚨 LEAK DETECTED — ${zone.name} vibrating at ${vibrationValue} Hz`,
+                        }
+                      : {
+                          level: 'info',
+                          zone: `Zone ${zone.index}`,
+                          message: `✅ Status cleared — ${zone.name} reporting SAFE baseline`,
+                        },
+                  ),
                 )
 
-                // 🚨 Trigger browser popups cleanly upon live pipeline transitions
+                // 🚨 Trigger notifications cleanly upon live pipeline transitions
                 if (status === 'leak') {
                   sendDesktopNotification(
-                    `🚨 LEAK SUSPECTED — Zone 1`, 
-                    `Warning: Vibration anomaly detected on ${zone.name} (${vibrationValue} Hz).`
+                    '🚨 LEAK SUSPECTED — Zone 1',
+                    `Warning: Vibration anomaly detected on ${zone.name} (${vibrationValue} Hz).`,
                   )
                 } else {
                   sendDesktopNotification(
-                    `✅ Zone 1 Clear`, 
-                    `${zone.name} pipeline metrics returned to safe baseline values.`
+                    '✅ Zone 1 Clear',
+                    `${zone.name} pipeline metrics returned to safe baseline values.`,
                   )
                 }
               }
@@ -160,14 +171,14 @@ export function PipelineDashboard() {
 
             return { ...zone, status, batteryV: batteryValue, vibrationHz: vibrationValue }
           }
-         
+
           // 🛑 ZONE 2 & 3: Forced permanently offline regardless of success states
           previousStatus.current[zone.id] = 'offline'
           return {
             ...zone,
             status: 'offline' as ZoneStatus,
             vibrationHz: 0,
-            batteryV: 0
+            batteryV: 0,
           }
         })
 
@@ -176,30 +187,29 @@ export function PipelineDashboard() {
         pushEvents(transitions.reverse())
       } catch (error: any) {
         if (cancelled) return
-       
+
         const wasOnline = !isOfflineRef.current
         isOfflineRef.current = true
         reportError(`Offline: ${error.message || 'Check ESP32'}`)
 
-        // 🚨 Trigger desktop popup the exact second the sensor stream cuts out
+        // 🚨 Trigger notification the exact second the sensor stream cuts out
         if (wasOnline) {
           sendDesktopNotification(
-            `⚠️ NODE OFFLINE — Zone 1`,
-            `Telemetry stream frozen. Zone 1 pipeline sensor is unreachable.`
+            '⚠️ NODE OFFLINE — Zone 1',
+            'Telemetry stream frozen. Zone 1 pipeline sensor is unreachable.',
           )
         }
-       
-        // 🔒 CRITICAL FIX: Leaves Zones 2 & 3 untouched while shifting Zone 1 cleanly to offline state
+
         const offlineZones = zonesRef.current.map((zone) => {
           previousStatus.current[zone.id] = 'offline'
           return {
             ...zone,
             status: 'offline' as ZoneStatus,
             vibrationHz: 0,
-            batteryV: 0
+            batteryV: 0,
           }
         })
-       
+
         zonesRef.current = offlineZones
         setZones(offlineZones)
       } finally {
@@ -227,12 +237,12 @@ export function PipelineDashboard() {
             alertCount > 0 ? 'bg-alert/[0.08]' : 'bg-safe/[0.07]'
           }`}
         />
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,var(--grid-line)_1px,transparent_1px),linear-gradient(to_bottom,var(--grid-line)_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_75%)]" />
+        <div className="absolute inset-0 bg-[linear-gradient(to_right,var(--grid-line)_1px,transparent_1px),linear-gradient(to_bottom,var(--grid-line)_1px,transparent_1px)] bg-[size:48px_48px] [mask-image:radial-gradient(ellipse_at_top,black_30%,transparent_80%)]" />
       </div>
 
       <DashboardHeader alertCount={alertCount} />
 
-      <section aria-label="Pipeline zones" className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 lg:gap-6">
+      <section aria-label="Pipeline monitoring zones" className="grid grid-cols-1 gap-4 md:grid-cols-3 lg:gap-5">
         {zones.map((zone) => (
           <ZoneCard key={zone.id} zone={zone} />
         ))}
