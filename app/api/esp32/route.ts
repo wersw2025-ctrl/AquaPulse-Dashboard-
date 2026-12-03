@@ -21,7 +21,7 @@ export const dynamic = 'force-dynamic'
 export const revalidate = 0
 
 const OFFLINE_THRESHOLD_SECONDS = 30
-const LEAK_THRESHOLD = 5
+const LEAK_THRESHOLD = 5.0
 
 async function sendMobilePushNotification(title: string, message: string) {
   try {
@@ -80,39 +80,39 @@ export async function POST(request: Request) {
     const leakState = stateTrackers?.find((s) => s.id === 'leak')
     const powerState = stateTrackers?.find((s) => s.id === 'power')
 
-    // 🚨 1. LEAK ALERT (Turning from safe to leaking)
+    // 🚨 1. LEAK ALERT (Fires ONCE when crossing above 5.0 from safe)
     if (isCurrentLeak && leakState?.status_value !== 'leaking') {
+      await supabase
+        .from('alert_state')
+        .upsert({ id: 'leak', status_value: 'leaking', last_notified_id: latestRecord.id })
+
       await sendMobilePushNotification(
         '🚨 CRITICAL LEAK SUSPECTED',
         `Zone 1 Pipe Anomaly! Vibration levels spiking at ${currentVibration} Hz.`
       )
+    }
+    // ✅ 2. LEAK SAFE STATUS CLEAR (Fires ONCE when dropping back <= 5.0)
+    else if (!isCurrentLeak && leakState?.status_value === 'leaking') {
       await supabase
         .from('alert_state')
-        .update({ status_value: 'leaking', last_notified_id: latestRecord.id })
-        .eq('id', 'leak')
-    }
-    // ✅ 2. LEAK SAFE STATUS CLEAR
-    else if (!isCurrentLeak && leakState?.status_value === 'leaking') {
+        .upsert({ id: 'leak', status_value: 'safe', last_notified_id: latestRecord.id })
+
       await sendMobilePushNotification(
         '✅ ZONE 1 SAFE STATUS CLEAR',
         `Pipeline monitor metrics stabilized safely at ${currentVibration} Hz.`
       )
-      await supabase
-        .from('alert_state')
-        .update({ status_value: 'safe', last_notified_id: latestRecord.id })
-        .eq('id', 'leak')
     }
 
     // 🟢 3. POWERED ON ALERT
     if (powerState?.status_value === 'offline') {
+      await supabase
+        .from('alert_state')
+        .upsert({ id: 'power', status_value: 'online', last_notified_id: latestRecord.id })
+
       await sendMobilePushNotification(
         '🔌 SYSTEM POWERED ON',
         '🟢 Zone 1 Telemetry Online: Connection established and system power verified.'
       )
-      await supabase
-        .from('alert_state')
-        .update({ status_value: 'online', last_notified_id: latestRecord.id })
-        .eq('id', 'power')
     }
 
     return new NextResponse(JSON.stringify({ success: true }), { status: 200 })
@@ -154,14 +154,14 @@ export async function GET() {
         powerState?.status_value !== 'offline' &&
         powerState?.last_notified_id !== latestRecord.id
       ) {
+        await supabase
+          .from('alert_state')
+          .upsert({ id: 'power', status_value: 'offline', last_notified_id: latestRecord.id })
+
         await sendMobilePushNotification(
           '🔌 SYSTEM POWERED OFF',
           '🔴 Warning: Zone 1 Telemetry Offline. Sensor transmission dropped.'
         )
-        await supabase
-          .from('alert_state')
-          .update({ status_value: 'offline', last_notified_id: latestRecord.id })
-          .eq('id', 'power')
       }
     }
 
