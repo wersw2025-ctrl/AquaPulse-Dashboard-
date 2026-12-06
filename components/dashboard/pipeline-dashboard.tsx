@@ -164,7 +164,7 @@ export function PipelineDashboard() {
         }
 
         const secondsSinceLastUpdate = (now - lastChangeTimeRef.current) / 1000
-        if (secondsSinceLastUpdate > 4) {
+        if (secondsSinceLastUpdate >15) {
           throw new Error('ESP32 data stream is frozen (device offline)')
         }
 
