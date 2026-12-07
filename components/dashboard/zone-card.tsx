@@ -304,7 +304,7 @@ export function ZoneCard({
                 <MetricTile
           className="col-span-2"
           icon={<BrainCircuit className="size-3.5" />}
-          label="AI Leak Probability"
+          label="Pulse AI"
           value={isOffline ? '-' : String(leakProbPct)}
           unit="%"
         >
