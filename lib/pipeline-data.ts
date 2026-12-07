@@ -8,6 +8,7 @@ export type Zone = {
   status: ZoneStatus
   vibrationHz: number
   batteryV: number
+  leakProb: number
 }
 
 export type EventLevel = 'boot' | 'info' | 'alert'
@@ -33,6 +34,7 @@ export const initialZones: Zone[] = [
     status: 'safe',
     vibrationHz: 12.4,
     batteryV: 3.92,
+    leakProb: 0,
   },
   {
     id: 'zone-2',
@@ -42,6 +44,7 @@ export const initialZones: Zone[] = [
     status: 'safe',
     vibrationHz: 14.8,
     batteryV: 3.78,
+    leakProb: 0,
   },
   {
     id: 'zone-3',
@@ -51,6 +54,7 @@ export const initialZones: Zone[] = [
     status: 'safe',
     vibrationHz: 13.1,
     batteryV: 3.41,
+    leakProb: 0,
   },
 ]
 

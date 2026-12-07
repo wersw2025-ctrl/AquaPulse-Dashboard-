@@ -126,7 +126,7 @@ export async function GET() {
   try {
     const { data: records, error } = await supabase
       .from('telemetry')
-      .select('created_at, id, vibration, battery')
+      .select('created_at, id, vibration, battery, leak_prob')
       .order('id', { ascending: false })
       .limit(1)
 
@@ -169,6 +169,7 @@ export async function GET() {
       JSON.stringify({
         vibration: latestRecord.vibration,
         battery: latestRecord.battery,
+        leak_prob: latestRecord.leak_prob ?? 0,
         rowId: latestRecord.id,
         alertFired: (latestRecord.vibration ?? 0) > LEAK_THRESHOLD,
         status: isOffline ? 'offline' : 'online',

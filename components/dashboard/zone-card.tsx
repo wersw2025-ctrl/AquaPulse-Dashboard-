@@ -1,7 +1,7 @@
 'use client'
 
+import { Activity, BatteryMedium, BrainCircuit, Check, Pencil, Radio } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
-import { Activity, BatteryMedium, Check, Pencil, Radio } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
   BATTERY_MAX_V,
@@ -23,16 +23,24 @@ function MetricTile({
   label,
   value,
   unit,
+  className,
   children,
 }: {
   icon: ReactNode
   label: string
   value: string
   unit: string
+  className?: string
   children: ReactNode
 }) {
   return (
-    <div className="flex flex-col gap-3 rounded-xl bg-secondary p-3 transition-colors duration-300 hover:bg-accent">
+    <div
+      className={cn(
+        'flex flex-col gap-3 rounded-xl bg-secondary p-3 transition-colors duration-300 hover:bg-accent',
+        className,
+      )}
+    >
+
       <dt className="flex items-center gap-2">
         <span className="flex size-6 items-center justify-center rounded-md bg-card text-primary shadow-sm dark:bg-primary/15 dark:shadow-none">
           {icon}
@@ -68,6 +76,10 @@ export function ZoneCard({
 }) {
   const isLeak = zone.status === 'leak'
   const isOffline = zone.status === 'offline'
+    const leakProbPct = clampPercent(Math.round(zone.leakProb ?? 0))
+  const highLeakRisk = leakProbPct >= 75
+  const moderateLeakRisk = leakProbPct >= 45 && leakProbPct < 75
+
 
   const defaultLabel = `Zone ${String(zone.index).padStart(2, '0')}`
   const displayLabel = customLabel || defaultLabel
@@ -289,6 +301,30 @@ export function ZoneCard({
             ))}
           </div>
         </MetricTile>
+                <MetricTile
+          className="col-span-2"
+          icon={<BrainCircuit className="size-3.5" />}
+          label="AI Leak Probability"
+          value={isOffline ? '-' : String(leakProbPct)}
+          unit="%"
+        >
+          <div className="relative h-1.5 w-full overflow-hidden rounded-full bg-muted/30">
+            {!isOffline && (
+              <div
+                className={cn(
+                  'absolute bottom-0 left-0 top-0 transition-all duration-500',
+                  highLeakRisk
+                    ? 'bg-alert'
+                    : moderateLeakRisk
+                      ? 'bg-amber-500'
+                      : 'bg-primary',
+                )}
+                style={{ width: `${leakProbPct}%` }}
+              />
+            )}
+          </div>
+        </MetricTile>
+
       </dl>
 
       <footer className="mt-1 flex items-center justify-between border-t border-surface-border pt-3 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/60">

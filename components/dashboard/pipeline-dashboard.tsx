@@ -23,9 +23,11 @@ type StoredZoneMeta = Record<string, { label: string; name: string }>
 type APIResponsePacket = {
   vibration?: number
   battery?: number
+  leak_prob?: number
   rowId?: number
   error?: string
 }
+
 
 function formatTimestamp(date: Date) {
   const pad = (n: number) => String(n).padStart(2, '0')
@@ -189,12 +191,13 @@ export function PipelineDashboard() {
           )
         }
 
-        const nextZones = zonesRef.current.map((zone) => {
-          // 📡 ZONE 1: Responds to your physical device dynamically
-          if (zone.index === 1) {
-            const vibrationValue = data.vibration ?? 0
-            const batteryValue = data.battery ?? 0
-            const status: ZoneStatus = vibrationValue > LEAK_THRESHOLD ? 'leak' : 'safe'
+              const nextZones = zonesRef.current.map((zone) => {
+        // 📡 ZONE 1: Responds to your physical device dynamically
+        if (zone.index === 1) {
+          const vibrationValue = data.vibration ?? 0
+          const batteryValue = data.battery ?? 0
+          const leakProbValue = data.leak_prob ?? 0
+          const status: ZoneStatus = vibrationValue > LEAK_THRESHOLD ? 'leak' : 'safe'
             const activeLabel = customLabelsRef.current[zone.id] || `Zone ${zone.index}`
 
             const prev = previousStatus.current[zone.id]
@@ -231,18 +234,26 @@ export function PipelineDashboard() {
               }
             }
 
-            return { ...zone, status, batteryV: batteryValue, vibrationHz: vibrationValue }
-          }
-
-          // 🛑 ZONE 2 & 3: Forced permanently offline regardless of success states
-          previousStatus.current[zone.id] = 'offline'
-          return {
+                      return {
             ...zone,
-            status: 'offline' as ZoneStatus,
-            vibrationHz: 0,
-            batteryV: 0,
+            status,
+            batteryV: batteryValue,
+            vibrationHz: vibrationValue,
+            leakProb: leakProbValue,
           }
-        })
+        }
+
+        // 🛑 ZONE 2 & 3: Forced permanently offline regardless of success states
+        previousStatus.current[zone.id] = 'offline'
+        return {
+          ...zone,
+          status: 'offline' as ZoneStatus,
+          vibrationHz: 0,
+          batteryV: 0,
+          leakProb: 0,
+        }
+      })
+
 
         zonesRef.current = nextZones
         setZones(nextZones)
