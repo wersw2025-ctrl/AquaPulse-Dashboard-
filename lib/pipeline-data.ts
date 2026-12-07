@@ -32,8 +32,8 @@ export const initialZones: Zone[] = [
     name: 'Inlet',
     sensorId: 'PX-0141',
     status: 'safe',
-    vibrationHz: 12.4,
-    batteryV: 3.92,
+    vibrationHz: 0,
+    batteryV: 0,
     leakProb: 0,
   },
   {
@@ -42,8 +42,8 @@ export const initialZones: Zone[] = [
     name: 'Main Line',
     sensorId: 'PX-0217',
     status: 'safe',
-    vibrationHz: 14.8,
-    batteryV: 3.78,
+    vibrationHz: 0,
+    batteryV: 0,
     leakProb: 0,
   },
   {
@@ -52,8 +52,8 @@ export const initialZones: Zone[] = [
     name: 'Valve Junction',
     sensorId: 'PX-0398',
     status: 'safe',
-    vibrationHz: 13.1,
-    batteryV: 3.41,
+    vibrationHz: 0,
+    batteryV: 0,
     leakProb: 0,
   },
 ]
