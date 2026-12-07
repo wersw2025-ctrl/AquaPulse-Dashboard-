@@ -25,6 +25,7 @@ type APIResponsePacket = {
   battery?: number
   leak_prob?: number
   rowId?: number
+  status?: string
   error?: string
 }
 
@@ -157,6 +158,10 @@ export function PipelineDashboard() {
         if (!res.ok || data.error) {
           throw new Error(data.error || 'Server error fetching telemetry')
         }
+        if (data.status === 'offline') {
+  reportError('ESP32 device offline')
+  return
+}
 
         const now = Date.now()
 
